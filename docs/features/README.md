@@ -46,10 +46,11 @@ Hex                                    // macOS, Windows, Linux
   optional screen-recording permissions per OS. Settings persist in
   `<Application Support>/hex/settings.json` (macOS), `%APPDATA%\hex` (Windows), or
   `$XDG_DATA_HOME/hex` (Linux).
-- **Speech models:** Catalog models (Parakeet, Whisper, Cohere, SenseVoice) download on
-  demand through `src/net` with OS TLS, system proxy support, and resumable ranged
-  downloads ([downloads.md](../downloads.md)). Users can also load local GGUF files or
-  models already in the Hugging Face cache ([own-models.md](own-models.md)).
+- **Speech models:** Hex never downloads speech models. The person supplies every model
+  file (Parakeet, Whisper, Cohere, SenseVoice GGUFs, and the Silero speech detector)
+  through Choose your model file…, Add model file…, `hex model import`, or models already
+  in the Hugging Face cache ([own-models.md](own-models.md)). `net::download` refuses any
+  target in the models folder or named like a model before touching the network.
 - **Updates:** Managed by Hex's release-service updater
   ([plans/release-service.md](../plans/release-service.md), [releasing.md](../releasing.md)).
   Uninstall leaves user settings, models, and retained data intact.
