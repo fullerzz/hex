@@ -18,11 +18,31 @@ pub fn is_macos_test_build() -> bool {
     cfg!(target_os = "macos") && option_env!("HEX_TEST_BUILD") == Some("1")
 }
 
-/// The name menus show, so a test build running beside Hex reads as itself.
+/// Whether this is this fork's macOS `Hex-Local.app` (`HEX_LOCAL_APP=1`):
+/// "Hex Local", bundle ID `anomaly.hex.local`, and its own data folder, so it
+/// runs beside the installed Hex without sharing its permissions, settings,
+/// models, or instance lock.
+pub fn is_macos_local_app() -> bool {
+    cfg!(target_os = "macos") && option_env!("HEX_LOCAL_APP") == Some("1")
+}
+
+/// The macOS bundle ID this build is packaged under.
+#[cfg(target_os = "macos")]
+pub fn mac_bundle_id() -> &'static str {
+    if is_macos_local_app() {
+        "anomaly.hex.local"
+    } else {
+        crate::desktop::onboarding::default_mac_bundle_id(option_env!("HEX_TEST_BUILD"))
+    }
+}
+
+/// The name menus show, so a test or local build running beside Hex reads as itself.
 #[cfg(target_os = "macos")]
 pub fn app_name() -> &'static str {
     if is_macos_test_build() {
         "Hex Test"
+    } else if is_macos_local_app() {
+        "Hex Local"
     } else {
         "Hex"
     }
@@ -36,6 +56,8 @@ pub fn support_dir() -> Result<PathBuf> {
         dirs::data_dir().ok_or_else(|| eyre!("application data directory is unavailable"))?;
     let folder = if is_macos_test_build() {
         "hex-test"
+    } else if is_macos_local_app() {
+        "hex-local"
     } else {
         "hex"
     };
@@ -199,9 +221,12 @@ pub fn personal_commands_workspace() -> Result<PathBuf> {
     user_config_dir()
 }
 
-/// The per-user config folder holding `hex.config.ts` on every OS: `~/.config/hex`, or `~/.config/hex-test` for `Hex Test.app`.
+/// The per-user config folder holding `hex.config.ts` on every OS: `~/.config/hex`, or `~/.config/hex-test` for `Hex Test.app` and `~/.config/hex-local` for Hex Local.
 fn user_config_dir() -> Result<PathBuf> {
     let home = home_dir().ok_or_else(|| eyre!("home directory is unavailable"))?;
+    if is_macos_local_app() {
+        return Ok(home.join(".config").join("hex-local"));
+    }
     Ok(user_config_dir_in(&home, is_macos_test_build()))
 }
 

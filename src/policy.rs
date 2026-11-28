@@ -240,12 +240,16 @@ mod platform {
         CFPreferencesAppValueIsForced, CFPreferencesGetAppBooleanValue, CFString,
     };
 
-    const DOMAIN: &str = "anomaly.hex";
+    /// The managed-preference domain: this build's own bundle ID, so a
+    /// profile for the installed Hex never locks Hex Local.
+    fn domain() -> &'static str {
+        crate::app_paths::mac_bundle_id()
+    }
 
     /// Whether a configuration profile forces `key` to true.
     pub fn forced(key: &str) -> bool {
         let key = CFString::from_str(key);
-        let domain = CFString::from_str(DOMAIN);
+        let domain = CFString::from_str(domain());
         if !CFPreferencesAppValueIsForced(&key, &domain) {
             return false;
         }

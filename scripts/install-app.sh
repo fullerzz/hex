@@ -2,7 +2,8 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-source_bundle=$("$root/scripts/build-app.sh")
+# HEX_PREBUILT_BUNDLE installs a bundle build-app.sh already made.
+source_bundle=${HEX_PREBUILT_BUNDLE:-$("$root/scripts/build-app.sh")}
 install_dir="/Applications"
 installed_bundle="$install_dir/$(basename "$source_bundle")"
 
@@ -31,7 +32,7 @@ if [ -e "$installed_bundle" ] || [ -L "$installed_bundle" ]; then
   existing_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$installed_bundle/Contents/Info.plist" 2>/dev/null || true)
   # The Kit-signed com.kitlangton.hex2 build is the same Rust app under its old identity.
   case "$existing_id" in
-    anomaly.hex | com.kitlangton.hex2) ;;
+    anomaly.hex | anomaly.hex.local | com.kitlangton.hex2) ;;
     *)
       echo "Refusing to replace $installed_bundle: it is not the Rust Hex app. Install the new app manually." >&2
       exit 1

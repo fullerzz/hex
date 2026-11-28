@@ -243,6 +243,7 @@ pub(crate) fn is_hex_bundle(bundle_id: &str) -> bool {
     let bundle_id = bundle_id.to_ascii_lowercase();
     bundle_id == "anomaly.hex"
         || bundle_id == "anomaly.hex.test"
+        || bundle_id == "anomaly.hex.local"
         || crate::desktop::onboarding::LEGACY_MAC_BUNDLE_IDS
             .iter()
             .any(|legacy| legacy.eq_ignore_ascii_case(&bundle_id))

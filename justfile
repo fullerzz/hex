@@ -4,6 +4,14 @@
 # speech detector included, is one you supply (docs/features/own-models.md).
 # The model recipes below are for those files. Nothing here touches OpenCode.
 #
+# Builds are "Hex Local" (/Applications/Hex-Local.app, bundle ID
+# anomaly.hex.local, data in ~/Library/Application Support/hex-local), so they
+# run beside the official Hex without sharing its permissions, settings,
+# models, or instance lock. `just install` copies the official Hex's
+# settings.json, models, and ~/.config/hex into Hex Local's own folders once
+# (see migrate-data), with listening off, and never writes to the official
+# folders.
+#
 # Builds are signed with a self-signed identity in the login keychain
 # (`just signing-identity`, made on first build), because there is no
 # Developer ID here, and marked local (HEX_LOCAL_BUILD=1), so the app never
@@ -21,6 +29,11 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 hex := env("HEX_BIN", "/Applications/Hex-Local.app/Contents/MacOS/hex")
 upstream_url := "https://github.com/anomalyco/hex.git"
 signing_name := "Hex Local Signing"
+bundle_id := "anomaly.hex.local"
+official_data := env("HOME") + "/Library/Application Support/hex"
+local_data := env("HOME") + "/Library/Application Support/hex-local"
+official_config := env("HOME") + "/.config/hex"
+local_config := env("HOME") + "/.config/hex-local"
 build_env := "HEX_LOCAL_SIGNING_IDENTITY='" + signing_name + "' HEX_LOCAL_BUILD=1"
 
 # List recipes.
@@ -33,9 +46,67 @@ default:
 build: signing-identity
     {{ build_env }} scripts/build-app.sh
 
-# Build, stop the running Hex, replace /Applications/Hex-Local.app, and open it.
-install: signing-identity
-    {{ build_env }} scripts/install-app.sh
+# Build, stop the running Hex Local, replace /Applications/Hex-Local.app, and open it.
+install: signing-identity build migrate-data
+    HEX_PREBUILT_BUNDLE="{{ justfile_directory() }}/target/app/Hex-Local.app" scripts/install-app.sh
+
+# Stages into a sibling folder and renames it into place only when every step
+# succeeds, so a failed or interrupted copy leaves nothing that looks done.
+# Models are APFS clones (no extra space until either copy changes); a cloned
+# import is a new file, so `hex model repair` rehashes it and writes its own
+# receipt. Settings drop the official app's chosen output folders (captures,
+# meetings, screenshots), so Hex Local uses its own defaults, and start with
+# listening off (honored on macOS by this fork): set Hex Local's own
+# shortcuts, then `hex settings set enable_on_launch true`. ~/.config/hex is
+# copied to ~/.config/hex-local the same way. The official folders are only
+# read, never written.
+
+# Once: copy the official Hex's settings, models, and transforms into Hex Local's own folders.
+migrate-data:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    src="{{ official_data }}"
+    dst="{{ local_data }}"
+    hex_local="{{ justfile_directory() }}/target/app/Hex-Local.app/Contents/MacOS/hex"
+    publish() {  # publish <staged dir> <final dir>
+      chmod 700 "$1"
+      mv "$1" "$2"
+    }
+    if [ ! -e "$dst" ]; then
+      stage=$(mktemp -d "$dst.partial.XXXXXX")
+      trap 'rm -rf "$stage"' EXIT
+      if [ -f "$src/settings.json" ]; then
+        jq '.enable_on_launch = false
+          | del(.capture.folder, .meetings.output_folder, .screenshots.folder, .screenshots.export_folder)' \
+          "$src/settings.json" > "$stage/settings.json"
+        chmod 600 "$stage/settings.json"
+      fi
+      if [ -d "$src/models" ]; then
+        cp -pRc "$src/models" "$stage/models"
+        find "$stage/models" -name '*.lock' -delete
+        shopt -s nullglob
+        for manifest in "$stage"/models/custom/*.json; do
+          case "$manifest" in *.verified.json) continue ;; esac
+          id="custom-$(basename "$manifest" .json)"
+          [ -x "$hex_local" ] || { echo "Build Hex Local first (just build): $id needs a fresh receipt." >&2; exit 1; }
+          HEX_APPLICATION_SUPPORT_DIR="$stage" HEX_DISABLE_UPDATES=1 "$hex_local" model repair "$id" >/dev/null \
+            || echo "warning: $id didn't verify; use Check again in Hex Local's picker." >&2
+        done
+      fi
+      publish "$stage" "$dst"
+      trap - EXIT
+      echo "Copied settings.json and models from the official Hex into $dst (listening off)."
+    fi
+    cfg_src="{{ official_config }}"
+    cfg_dst="{{ local_config }}"
+    if [ ! -e "$cfg_dst" ] && [ -d "$cfg_src" ]; then
+      cstage=$(mktemp -d "$cfg_dst.partial.XXXXXX")
+      trap 'rm -rf "$cstage"' EXIT
+      cp -pRc "$cfg_src/." "$cstage/"
+      publish "$cstage" "$cfg_dst"
+      trap - EXIT
+      echo "Copied $cfg_src into $cfg_dst."
+    fi
 
 # Make the self-signed code-signing identity in the login keychain, once.
 signing-identity:
@@ -65,9 +136,9 @@ signing-identity:
 check filter="":
     scripts/check {{ filter }}
 
-# Clear every permission grant tied to an earlier signer.
+# Clear every permission grant Hex Local holds (never the official Hex's).
 reset-permissions:
-    tccutil reset All anomaly.hex
+    tccutil reset All {{ bundle_id }}
 
 # Ask the running Hex for its state.
 status:
@@ -115,9 +186,9 @@ remove id:
 k-quant on="on":
     "{{ hex }}" labs "$1" k-quant-models
 
-# Open Hex's models folder in Finder.
+# Open Hex Local's models folder in Finder.
 models-dir:
-    open "$HOME/Library/Application Support/hex/models"
+    open "{{ local_data }}/models"
 
 # --- Upstream ----------------------------------------------------------------
 

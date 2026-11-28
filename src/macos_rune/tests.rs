@@ -438,3 +438,12 @@ fn a_due_source_choice_supersedes_manual_preparation_even_for_the_current_model(
         }
     }
 }
+
+#[test]
+fn listening_off_keeps_the_listener_cold_even_when_setup_is_ready() {
+    let mut settings = AppSettings::default();
+    assert!(super::runtime::listener_may_start(true, &settings));
+    assert!(!super::runtime::listener_may_start(false, &settings));
+    settings.enable_on_launch = false;
+    assert!(!super::runtime::listener_may_start(true, &settings));
+}

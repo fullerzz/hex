@@ -18,6 +18,14 @@ use crate::transcription::preparation::TranscriptionPreparation;
 
 use super::{Published, RUNTIME_TICK, Request, Shared, UPDATER, lock, update_status};
 
+/// Whether the listener (microphone and shortcut taps) may start: setup is
+/// ready and `enable_on_launch` is on. This fork honors the setting on macOS
+/// so Hex Local, whose settings are copied from Hex with the same shortcuts,
+/// and isolated verification runs stay cold beside the installed Hex.
+pub(super) fn listener_may_start(setup_ready: bool, settings: &AppSettings) -> bool {
+    setup_ready && settings.enable_on_launch
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_runtime(
     settings: AppSettings,
@@ -449,7 +457,10 @@ impl Runtime {
             }
         }
         if self.recognition_start.is_some()
-            && crate::desktop::onboarding::launch_ready(&self.settings.transcription)
+            && listener_may_start(
+                crate::desktop::onboarding::launch_ready(&self.settings.transcription),
+                &self.settings,
+            )
             && let Some(start) = self.recognition_start.take()
         {
             let _ = start.try_send(());

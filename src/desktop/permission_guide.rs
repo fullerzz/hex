@@ -10,7 +10,7 @@ use objc2::MainThreadMarker;
 
 use crate::desktop::onboarding::{
     LEGACY_MAC_BUNDLE_IDS, PermissionKind, SettingsFocus, TccResetOutcome, classify_tccutil_reset,
-    default_mac_bundle_id, legacy_tcc_services, own_tcc_services,
+    legacy_tcc_services, own_tcc_services,
 };
 
 unsafe extern "C" {
@@ -155,7 +155,7 @@ pub(crate) fn running_bundle_id() -> String {
     {
         return id.to_owned();
     }
-    default_mac_bundle_id(option_env!("HEX_TEST_BUILD")).to_owned()
+    crate::app_paths::mac_bundle_id().to_owned()
 }
 
 fn tccutil_allowed() -> bool {

@@ -332,6 +332,7 @@ pub fn run(shutdown: &'static AtomicBool, listener: ListenerConfig, hidden: bool
     // permission still is.
     let setup_ready = crate::desktop::onboarding::launch_ready(&settings.transcription);
     crate::desktop::onboarding::recheck_after_identity_change(&mut settings, setup_ready);
+    let listen_at_launch = runtime::listener_may_start(setup_ready, &settings);
     let onboarding_completed = crate::desktop::onboarding::completion_recorded();
     let history = match crate::history::History::open_default(settings.history_retention) {
         Ok(history) => Some(history),
@@ -390,7 +391,7 @@ pub fn run(shutdown: &'static AtomicBool, listener: ListenerConfig, hidden: bool
     let recognition = thread::Builder::new()
         .name("hex-listener".into())
         .spawn(move || {
-            if !setup_ready {
+            if !listen_at_launch {
                 loop {
                     if shutdown.load(Ordering::Relaxed) {
                         return;
@@ -458,7 +459,7 @@ pub fn run(shutdown: &'static AtomicBool, listener: ListenerConfig, hidden: bool
                 request_receiver,
                 &shared,
                 shutdown,
-                (!setup_ready).then_some(recognition_start),
+                (!listen_at_launch).then_some(recognition_start),
                 listener_failure,
                 indicator.clone(),
             )

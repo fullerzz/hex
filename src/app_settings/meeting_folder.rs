@@ -8,6 +8,8 @@ pub fn default_meeting_output_folder() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
         .join(if crate::app_paths::is_macos_test_build() {
             "Hex Test Meetings"
+        } else if crate::app_paths::is_macos_local_app() {
+            "Hex Local Meetings"
         } else {
             "Hex Meetings"
         })

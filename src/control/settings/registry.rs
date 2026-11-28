@@ -1042,7 +1042,7 @@ pub(super) const KEYS: &[Key] = &[
     key(
         "enable_on_launch",
         Kind::Bool,
-        "Start listening when Hex opens (Windows and Linux)",
+        "Start listening when Hex opens (on macOS, off keeps the microphone and shortcuts off)",
     ),
     key(
         "paste_with_shift",
@@ -1182,7 +1182,6 @@ pub(super) const NEEDS: &[(&str, &str)] = &[
     ("labs.hide_menu_bar_icon", "dock_icon"),
     ("labs.app_model_switching", "app_model_switching"),
     ("keyboard_model_switching.", "keyboard_model_switching"),
-    ("enable_on_launch", "listener_control"),
     ("share_dictation_shortcut", "share_shortcut"),
 ];
 

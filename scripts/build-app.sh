@@ -12,14 +12,15 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 # HEX_RELEASE_UNSIGNED=1 builds the release app (Hex, anomaly.hex) ad-hoc
 # signed: the Release workflow's build job, which holds no credentials. Its
 # sign-macos job signs it with the Developer ID (.github/release/sign-macos.sh).
-# HEX_LOCAL_SIGNING_IDENTITY=<name> signs the app (Hex, anomaly.hex) with a
-# self-signed code-signing identity from the keychain (`just signing-identity`).
-# Its designated requirement names that certificate, not the build, so macOS
-# keeps permission grants across rebuilds. No secure timestamp: nothing
-# notarizes it. The driver script's own signing asks for one, so it signs
-# ad-hoc there and `sign` below signs it with the identity. Its bundle is
-# Hex-Local.app, so it never stands in for a released Hex.app; the app inside
-# is still named Hex.
+# HEX_LOCAL_SIGNING_IDENTITY=<name> builds this fork's Hex-Local.app: "Hex
+# Local", bundle ID anomaly.hex.local, its own data folder (hex-local) and
+# hex-local:// scheme (HEX_LOCAL_APP=1), so it runs beside the installed Hex
+# without sharing its permissions, settings, models, or instance lock. It is
+# signed with a self-signed code-signing identity from the keychain (`just
+# signing-identity`). Its designated requirement names that certificate, not
+# the build, so macOS keeps permission grants across rebuilds. No secure
+# timestamp: nothing notarizes it. The driver script's own signing asks for
+# one, so it signs ad-hoc there and `sign` below signs it with the identity.
 local_identity=
 bundle_name=
 if [ "${HEX_RELEASE_UNSIGNED:-}" = 1 ]; then
@@ -31,9 +32,10 @@ elif [ -n "${HEX_LOCAL_SIGNING_IDENTITY:-}" ]; then
   team_id=
   identity=$HEX_LOCAL_SIGNING_IDENTITY
   local_identity=1
-  app_name=Hex
+  app_name="Hex Local"
   bundle_name=Hex-Local.app
-  bundle_id=anomaly.hex
+  bundle_id=anomaly.hex.local
+  export HEX_LOCAL_APP=1
 elif [ "${HEX_TEST_BUILD:-}" = 1 ]; then
   team_id=
   identity=-
@@ -78,7 +80,7 @@ if [ "${HEX_LOCAL_BUILD:-}" = 1 ]; then
 elif [ -z "${HEX_COMMIT:-}" ] && [ "${HEX_TEST_BUILD:-}" = 1 ]; then
   HEX_COMMIT=$(git -C "$root" rev-parse --short=7 HEAD 2>/dev/null || true)
 fi
-for name in HEX_LOCAL_BUILD HEX_TEST_BUILD HEX_COMMIT HEX_BUILD_CHANNEL; do
+for name in HEX_LOCAL_BUILD HEX_LOCAL_APP HEX_TEST_BUILD HEX_COMMIT HEX_BUILD_CHANNEL; do
   value=${!name:-}
   if [ -n "$value" ]; then
     case "$value" in
@@ -112,6 +114,7 @@ plutil -replace CFBundleDisplayName -string "$app_name" "$bundle/Contents/Info.p
 # scheme never opens the installed Hex.
 url_scheme=hex
 [ "${HEX_TEST_BUILD:-}" = 1 ] && url_scheme=hex-test
+[ "${HEX_LOCAL_APP:-}" = 1 ] && url_scheme=hex-local
 /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLName $bundle_id" "$bundle/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 $url_scheme" "$bundle/Contents/Info.plist"
 # The helper mirrors a cabled iPhone as a camera; macOS asks on Hex's behalf.
