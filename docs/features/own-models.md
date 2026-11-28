@@ -37,6 +37,15 @@ Speech detector (Silero VAD v6.2)                                     // setup.s
 │   pinned file (size and SHA-256 checked) into models/, or the person puts
 │   it there and it verifies once
 └── missing or wrong -> unused, never fetched; the level-only silence check
+
+Cleanup model (Labs › Clean up what I say, macOS)                      // setup.supplied-cleanup
+├── installed only by `hex model import --cleanup <file>`: a copy of the
+│   release archive HexCleanupTagger-1.mlpackage.zip, size and SHA-256
+│   checked, unpacked and compiled into models/cleanup/; the original stays
+├── wrong file -> "That isn't the cleanup model …", nothing left behind
+└── missing -> never fetched; each dictation pastes the words as heard and
+    History says "the cleanup model isn't installed; add it with
+    `hex model import --cleanup`"
 ```
 
 Checks: `net::download::tests::a_model_target_is_refused_before_the_network`;
@@ -47,7 +56,9 @@ Checks: `net::download::tests::a_model_target_is_refused_before_the_network`;
 (model switching, installed-only and not);
 `transcription::speech_detector::tests::a_missing_detector_stays_unloaded_and_is_never_downloaded`;
 `desktop::onboarding::tests::the_tour_never_starts_a_model_by_itself` (first
-launch). Each counts every `net::download` call in the process and fails on
+launch); `dictation::cleanup::model::tests::a_supplied_archive_is_checked_installed_and_never_downloaded`
+and `a_supplied_file_that_is_not_the_pinned_archive_installs_nothing`
+(cleanup model). Each counts every `net::download` call in the process and fails on
 any. Linux-only window checks (not run on macOS):
 `rune_ui::tests::onboarding_asks_for_a_model_file_and_never_downloads`,
 `an_invalid_model_file_names_its_cause_and_asks_for_another`,

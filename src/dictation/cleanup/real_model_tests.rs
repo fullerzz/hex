@@ -1,9 +1,11 @@
-//! The real tagger through the app's own path: the pinned archive fetched
-//! over `net`, checked, unpacked, compiled, loaded on the CPU, and run
-//! through the stage. It needs the network and Core ML, so it runs by hand:
+//! The real tagger through the app's own path: the pinned archive supplied
+//! as a file (as `hex model import --cleanup` takes it), checked, unpacked,
+//! compiled, loaded on the CPU, and run through the stage. It needs the
+//! release archive and Core ML, so it runs by hand:
 //!
 //! ```sh
-//! cargo test --locked --bin hex the_real_tagger -- --ignored --nocapture
+//! HEX_CLEANUP_MODEL_ARCHIVE=/path/to/HexCleanupTagger-1.mlpackage.zip \
+//!   cargo test --locked --bin hex the_real_tagger -- --ignored --nocapture
 //! ```
 
 use std::path::PathBuf;
@@ -59,17 +61,17 @@ impl Runtime for CompiledAt {
 /// model's recorded probabilities are (`parity_tests`), and every answer
 /// inside the time budget once the model is loaded.
 #[test]
-#[ignore = "downloads the 26 MB model and runs Core ML"]
+#[ignore = "needs the 26 MB archive in HEX_CLEANUP_MODEL_ARCHIVE and runs Core ML"]
 fn the_real_tagger_cleans_the_handwritten_sentences_as_the_iphone_app_does() {
     let scratch = Scratch::new("real-model");
     let folder = scratch.0.join("cleanup");
     let started = Instant::now();
-    let compiled = model::install(
-        &model::TAGGER,
-        &folder,
-        |partial| model::fetch(&model::TAGGER, partial),
-        |package, compiled| compile(package, compiled).map_err(|error| eyre!(error)),
-    )
+    let archive = std::env::var_os("HEX_CLEANUP_MODEL_ARCHIVE")
+        .map(PathBuf::from)
+        .expect("HEX_CLEANUP_MODEL_ARCHIVE names the release archive");
+    let compiled = model::import_into(&model::TAGGER, &folder, &archive, |package, compiled| {
+        compile(package, compiled).map_err(|error| eyre!(error))
+    })
     .unwrap();
     println!("installed in {} ms", started.elapsed().as_millis());
     assert_eq!(

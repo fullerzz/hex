@@ -53,6 +53,8 @@ pub(crate) use chunk::Chunk;
 pub(crate) use guard::{
     Admitted, CleanupGuard, Policy, ProtectedTerms, Protection, Reason, Refused,
 };
+#[cfg(all(target_os = "macos", not(test)))]
+pub(crate) use model::import as import_model;
 pub(crate) use plan::{Disfluency, Edit, EditOp, EditPlan, Proposal};
 pub(crate) use render::render;
 pub(crate) use stage::prepare;

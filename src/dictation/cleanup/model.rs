@@ -3,10 +3,10 @@
 //!
 //! The model is the one the iPhone app ships, a 28 MB Core ML package kept
 //! out of git as a GitHub release asset (`ios/scripts/fetch-cleanup-model.sh`
-//! pins the same file). It is fetched only while Labs › Clean up what I say
-//! is on, the first time a dictation wants it: through `net`, into a
-//! `.partial` file that a later try resumes, and unpacked only once its size
-//! and SHA-256 match the pin. The package is then compiled once, and the
+//! pins the same file). This fork never downloads it: the person supplies
+//! the release's archive with `hex model import --cleanup <file>`, which
+//! copies it into a `.partial` file and unpacks it only once its size and
+//! SHA-256 match the pin. The package is then compiled once, and the
 //! compiled model is what every later launch loads.
 //!
 //! Everything sits in `<models>/cleanup/`:
@@ -93,9 +93,9 @@ pub(super) fn installed(artifact: &Artifact, folder: &Path) -> Option<PathBuf> {
 
 /// Installs the model into `folder` unless it is there already: fetches
 /// the archive unless the package is unpacked, then compiles the package
-/// unless the compiled model is there. `fetch` downloads the archive into
-/// the partial file it is given, appending to what is there, and `compile`
-/// turns a package into a compiled model at a path that does not exist yet.
+/// unless the compiled model is there. `fetch` puts the archive into the
+/// partial file it is given, and `compile` turns a package into a compiled
+/// model at a path that does not exist yet.
 pub(super) fn install(
     artifact: &Artifact,
     folder: &Path,
@@ -162,7 +162,7 @@ fn verify(artifact: &Artifact, archive: &Path) -> Result<()> {
     let length = fs::metadata(archive)?.len();
     if length != artifact.bytes {
         bail!(
-            "downloaded {length} bytes for the cleanup model, expected {}",
+            "the file has {length} bytes; the cleanup model has {}",
             artifact.bytes
         );
     }
@@ -182,25 +182,60 @@ fn remove_dir(path: &Path) -> Result<()> {
     }
 }
 
-/// Downloads the archive into `partial` over Hex's own HTTPS, resuming what
-/// an earlier try left there.
-#[cfg(target_os = "macos")]
-pub(super) fn fetch(artifact: &Artifact, partial: &Path) -> Result<()> {
-    crate::net::download(
-        &crate::net::Download {
-            url: &artifact.url(),
-            user_agent: &format!("hex/{}", crate::VERSION),
-            size: Some(artifact.bytes),
-            canceled: None,
+/// Why the model is missing: this fork never downloads it.
+#[cfg(all(target_os = "macos", not(test)))]
+const NOT_SUPPLIED: &str =
+    "Hex doesn't download the cleanup model; add it with `hex model import --cleanup <file>`";
+
+/// Installs the model into `folder` from `archive`, a copy of the pinned
+/// release archive the person supplies. Only a copy is checked and unpacked,
+/// so a file that changes mid-import is never installed; one that is not the
+/// pinned archive leaves nothing behind. The original is left as it is.
+pub(super) fn import_into(
+    artifact: &Artifact,
+    folder: &Path,
+    archive: &Path,
+    compile: impl FnOnce(&Path, &Path) -> Result<()>,
+) -> Result<PathBuf> {
+    if !archive.is_file() {
+        bail!(
+            "{} isn't a file. Choose the cleanup model's archive ({}, published at {}).",
+            archive.display(),
+            artifact.asset,
+            artifact.url()
+        );
+    }
+    install(
+        artifact,
+        folder,
+        |partial| {
+            fs::copy(archive, partial)?;
+            Ok(())
         },
-        partial,
-        |_| {},
+        compile,
     )
+    .map_err(|error| {
+        eyre!(
+            "That isn't the cleanup model ({}): {error}. Choose another file.",
+            artifact.asset
+        )
+    })
+}
+
+/// `hex model import --cleanup`: installs the model from `archive` into
+/// `<models>/cleanup/` and compiles it.
+#[cfg(all(target_os = "macos", not(test)))]
+pub(crate) fn import(archive: &Path) -> Result<PathBuf> {
+    import_into(&TAGGER, &folder()?, archive, |package, compiled| {
+        super::tagger::compile(package, compiled).map_err(|error| eyre!(error))
+    })
 }
 
 /// Starts installing the model in the background unless an install is
-/// running. A failed install is tried again the next time a dictation wants
-/// the model.
+/// running. Nothing is fetched: only a package already unpacked in the
+/// folder is compiled, and without one the install fails with
+/// [`NOT_SUPPLIED`]. A failed install is tried again the next time a
+/// dictation wants the model.
 #[cfg(all(target_os = "macos", not(test)))]
 pub(super) fn start_install() {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -216,7 +251,7 @@ pub(super) fn start_install() {
                 install(
                     &TAGGER,
                     &folder,
-                    |partial| fetch(&TAGGER, partial),
+                    |_| Err(eyre!(NOT_SUPPLIED)),
                     |package, compiled| {
                         super::tagger::compile(package, compiled).map_err(|error| eyre!(error))
                     },
@@ -366,6 +401,70 @@ mod tests {
     }
 
     #[test]
+    fn a_supplied_archive_is_checked_installed_and_never_downloaded() {
+        let attempts = crate::net::attempts_for_test();
+        let zip = model_zip();
+        let artifact = pinned(&zip);
+        let scratch = Scratch::new("import");
+        let folder = scratch.0.join("cleanup");
+        let supplied = scratch.0.join("supplied.zip");
+        fs::write(&supplied, &zip).unwrap();
+
+        let compiled = import_into(&artifact, &folder, &supplied, compile).unwrap();
+        assert_eq!(installed(&artifact, &folder), Some(compiled.clone()));
+        assert_eq!(fs::read(&supplied).unwrap(), zip, "the original stays");
+        assert_eq!(
+            names(&folder),
+            [
+                ".install.lock",
+                compiled.file_name().unwrap().to_str().unwrap(),
+                "Tagger-1.mlpackage",
+            ]
+        );
+        // Installed: importing again changes nothing.
+        let again = import_into(&artifact, &folder, &supplied, |_, _| {
+            panic!("compiled an installed model")
+        });
+        assert_eq!(again.unwrap(), compiled);
+        assert_eq!(crate::net::attempts_for_test(), attempts, "never downloads");
+    }
+
+    #[test]
+    fn a_supplied_file_that_is_not_the_pinned_archive_installs_nothing() {
+        let attempts = crate::net::attempts_for_test();
+        let zip = model_zip();
+        let artifact = pinned(&zip);
+        let scratch = Scratch::new("import-wrong");
+        let folder = scratch.0.join("cleanup");
+        let mut other = zip.clone();
+        let last = other.len() - 1;
+        other[last] ^= 1;
+        let supplied = scratch.0.join("other.zip");
+        fs::write(&supplied, &other).unwrap();
+
+        let error = import_into(&artifact, &folder, &supplied, |_, _| {
+            panic!("compiled a rejected archive")
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("checksum mismatch"), "{error}");
+        assert!(error.contains("Choose another file"), "{error}");
+        assert_eq!(installed(&artifact, &folder), None);
+        assert_eq!(names(&folder), [".install.lock"], "no copy is left");
+        assert_eq!(fs::read(&supplied).unwrap(), other, "the original stays");
+
+        let missing = scratch.0.join("missing.zip");
+        let error = import_into(&artifact, &folder, &missing, |_, _| {
+            panic!("compiled a missing file")
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("isn't a file"), "{error}");
+        assert!(error.contains(&artifact.url()), "{error}");
+        assert_eq!(crate::net::attempts_for_test(), attempts, "never downloads");
+    }
+
+    #[test]
     fn an_archive_that_is_not_the_pinned_one_is_never_unpacked() {
         let zip = model_zip();
         let artifact = pinned(&zip);
@@ -378,7 +477,7 @@ mod tests {
             (
                 zip[..zip.len() - 1].to_vec(),
                 format!(
-                    "downloaded {} bytes for the cleanup model, expected {}",
+                    "the file has {} bytes; the cleanup model has {}",
                     zip.len() - 1,
                     zip.len()
                 ),

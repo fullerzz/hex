@@ -704,17 +704,20 @@ Corrected transcript (speech Labs, then Global's and the mode's corrections)
      │      corrected out loud, comparative "like", and distinct parallel items;
      │      keeps a correction when it would lose an anaphoric noun or strand
      │      a contradictory "Yes," / "No,") -> render
-     ├── Model still downloading, late, or failing
+     ├── Model not installed, late, or failing
      │   -> the corrected words as heard, and History says why
      └── Only ever removes words that were heard
   -> Clean up with Apple Intelligence, or the mode's OpenCode rewrite
   -> Dictation style -> Transformations -> Paste
 ```
 
-The model (26 MB) is not in the app: it downloads from Hex's GitHub release
-the first time a capture starts with the lab on, is checked against a pinned
-SHA-256 before it is unpacked, and lives in `<models>/cleanup/`. With the lab
-off nothing is fetched or loaded. One copy stays loaded while the lab is on,
+The model (26 MB) is not in the app, and this fork never downloads it: the
+person supplies the release archive (`HexCleanupTagger-1.mlpackage.zip`) with
+`hex model import --cleanup <file>`, which checks a copy against a pinned
+SHA-256 before it is unpacked, compiles it, and keeps it in
+`<models>/cleanup/`. Until then each dictation with the lab on pastes the
+words as heard, and History says to add the file. With the lab off nothing is
+loaded. One copy stays loaded while the lab is on,
 and Labs › Free memory when idle frees it with the speech model. See
 [labs.md](labs.md) for the stage, the install, the fallbacks, and the checks.
 Not observed: a real dictation through the running app with the lab on.

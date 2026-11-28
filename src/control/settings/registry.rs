@@ -474,7 +474,7 @@ pub(super) const KEYS: &[Key] = &[
     key(
         "labs.cleanup_tagger",
         Kind::Bool,
-        "Labs: remove ums, repeated words, false starts, and spoken self-corrections from English dictations with a small model on this Mac that only removes words; turning it on downloads the 26 MB model at the next dictation (macOS)",
+        "Labs: remove ums, repeated words, false starts, and spoken self-corrections from English dictations with a small model on this Mac that only removes words; it needs the 26 MB model file, added with `hex model import --cleanup` (macOS)",
     ),
     key(
         "labs.cleanup_tagger_v2",

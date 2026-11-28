@@ -342,11 +342,15 @@ pub enum ModelCommand {
     Import {
         path: std::path::PathBuf,
         /// The name the picker shows (default: the file's general.name).
-        #[arg(long, conflicts_with = "vad")]
+        #[arg(long, conflicts_with_all = ["vad", "cleanup"])]
         name: Option<String>,
         /// Install it as the speech detector (Silero VAD v6.2, pinned SHA-256).
-        #[arg(long = "speech-detector")]
+        #[arg(long = "speech-detector", conflicts_with = "cleanup")]
         vad: bool,
+        /// Install it as Labs › Clean up what I say's model: the release archive
+        /// HexCleanupTagger-1.mlpackage.zip, pinned SHA-256 (macOS).
+        #[arg(long)]
+        cleanup: bool,
     },
     /// Rename an imported or found model.
     Rename { model: String, name: String },
@@ -496,7 +500,12 @@ pub fn run(command: ControlCli, top_level: impl FnOnce() -> clap::Command) -> u8
             } => install_model(model, language, output),
             ModelCommand::Switch { output } => send(ControlCommand::ModelSwitch, output),
             ModelCommand::Cancel { output } => send(ControlCommand::ModelCancel, output),
-            ModelCommand::Import { path, name, vad } => report(import(&path, name.as_deref(), vad)),
+            ModelCommand::Import {
+                path,
+                name,
+                vad,
+                cleanup,
+            } => report(import(&path, name.as_deref(), vad, cleanup)),
             ModelCommand::Rename { model, name } => report(imported(&model).and_then(|id| {
                 crate::transcription::custom_models::rename(id, &name)?;
                 println!("renamed\t{}", id.as_str());
@@ -706,8 +715,20 @@ fn save_selection(
 
 /// `hex model import`: checks, copies, and records the file here, in this
 /// process; a running Hex lists it at once.
-fn import(path: &std::path::Path, name: Option<&str>, vad: bool) -> color_eyre::Result<()> {
+fn import(
+    path: &std::path::Path,
+    name: Option<&str>,
+    vad: bool,
+    cleanup: bool,
+) -> color_eyre::Result<()> {
     use crate::transcription::{custom_models, models};
+    if cleanup {
+        #[cfg(all(target_os = "macos", not(test)))]
+        return crate::dictation::cleanup::import_model(path)
+            .map(|to| println!("installed\tcleanup-model\t{}", to.display()));
+        #[cfg(not(all(target_os = "macos", not(test))))]
+        color_eyre::eyre::bail!("the cleanup model runs only in Hex on macOS");
+    }
     if vad {
         return models::import_speech_detector(path, &Default::default())
             .map(|to| println!("installed\tspeech-detector\t{}", to.display()));

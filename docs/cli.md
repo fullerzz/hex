@@ -234,7 +234,9 @@ in full and uses it where it is. `remove` on a found file only forgets it
 downloads or repairs one, and neither does `model install`: this fork never
 downloads models. `model import --speech-detector <file>` installs the
 optional Silero VAD v6.2 speech detector from a file you supply, checked
-against its pinned SHA-256. It keeps that model's own
+against its pinned SHA-256, and `model import --cleanup <file>` (macOS)
+installs Labs › Clean up what I say's model from its release archive
+(`HexCleanupTagger-1.mlpackage.zip`), checked the same way, then compiles it. It keeps that model's own
 remembered language, as the menu bar does; `--language`
 overrides only the language, and must be one the model supports.
 

@@ -63,7 +63,7 @@ impl Feature {
                 "Rewrite dictations in chosen modes into plain, neutral wording on this Mac, so your writing style doesn't show"
             }
             Self::CleanupTagger => {
-                "Remove ums, repeated words, false starts, and things you correct out loud from English dictations with Hex's own small model, downloaded once (26 MB) and run on this Mac; it only removes words, and keeps names, numbers, negations, and vocabulary terms (macOS)"
+                "Remove ums, repeated words, false starts, and things you correct out loud from English dictations with Hex's own small model (26 MB), run on this Mac from a file you supply with `hex model import --cleanup`; it only removes words, and keeps names, numbers, negations, and vocabulary terms (macOS)"
             }
             Self::CleanupTaggerV2 => {
                 "Clean up English dictations with the next cleanup tagger, in place of Clean up what I say: it removes ums, restarts, and spoken corrections and writes spoken numbers, amounts, times, units, emails, links, and code as text; it reads its model from the cleanup-v2 folder in Hex's models folder, downloads nothing, and never adds a word (developer builds)"

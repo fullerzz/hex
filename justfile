@@ -93,6 +93,10 @@ import path name="":
 import-detector path:
     "{{ hex }}" model import --speech-detector "$1"
 
+# Install Labs › Clean up what I say's model from its release archive you supply.
+import-cleanup path:
+    "{{ hex }}" model import --cleanup "$1"
+
 # Switch the running Hex to an installed model.
 use id language="":
     #!/usr/bin/env bash

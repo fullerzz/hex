@@ -55,7 +55,9 @@ impl Skip {
                 "the cleanup took longer than {} ms",
                 TIME_BUDGET.as_millis()
             ),
-            Self::ModelMissing => "the cleanup model is still downloading".into(),
+            Self::ModelMissing => {
+                "the cleanup model isn't installed; add it with `hex model import --cleanup`".into()
+            }
             Self::NotInstalled => "the cleanup v2 model is not installed".into(),
             Self::Failed(why) => why.clone(),
         }
@@ -603,7 +605,10 @@ mod tests {
     fn a_missing_late_or_failing_model_keeps_the_words_as_heard() {
         let said = "Um, so we go";
         for (skip, why) in [
-            (Skip::ModelMissing, "the cleanup model is still downloading"),
+            (
+                Skip::ModelMissing,
+                "the cleanup model isn't installed; add it with `hex model import --cleanup`",
+            ),
             (Skip::Late, "the cleanup took longer than 150 ms"),
             (
                 Skip::Failed("Core ML could not run the model".into()),

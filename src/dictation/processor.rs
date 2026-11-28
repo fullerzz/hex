@@ -2242,7 +2242,7 @@ mod tests {
         crate::dictation::cleanup::stand_in(None);
     }
 
-    /// A tagger that is still downloading, late, or broken pastes the
+    /// A tagger that is not installed, late, or broken pastes the
     /// corrected words as heard and says why in History.
     #[test]
     fn a_tagger_that_cannot_answer_keeps_the_corrected_transcript() {
@@ -2253,7 +2253,10 @@ mod tests {
             ..DictationLabs::default()
         };
         for (skip, why) in [
-            (Skip::ModelMissing, "the cleanup model is still downloading"),
+            (
+                Skip::ModelMissing,
+                "the cleanup model isn't installed; add it with `hex model import --cleanup`",
+            ),
             (Skip::Late, "the cleanup took longer than 150 ms"),
             (Skip::Failed("no model".into()), "no model"),
         ] {
