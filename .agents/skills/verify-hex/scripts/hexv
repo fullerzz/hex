@@ -1,0 +1,417 @@
+#!/usr/bin/env bash
+# hexv: run this checkout's Hex in an isolated, disposable data folder beside
+# the person's own Hex, drive it through its CLI and Accessibility tree, and
+# keep evidence. macOS only.
+#
+#   hexv <target-repo> <run-id> <command> [args…]
+#
+# Commands (see SKILL.md for the full contract):
+#   build                         cargo build --locked --bin hex as Hex Test; keep a
+#                                 run-owned copy of that exact binary; record HEAD
+#   launch [--hub empty|real|DIR] [--first-run] [--show]
+#                                 start `hex app --hidden` (or, with --show, a
+#                                 shown `hex app`) on a fresh data folder
+#   doctor                        read-only: is this instance ours and worth driving?
+#   cli [--net] <hex args…>       run an allowed isolated CLI command; --net also
+#                                 samples this run's sockets until no model has
+#                                 been preparing for 3 s: exit 90 on a non-loopback
+#                                 peer, 91 when observation was inconclusive
+#   ax <tree|texts|find|gone|press|set|keys|appmenu> [args…]
+#                                 drive our window through Accessibility
+#   speech-fixture [text]         say(1) → 16 kHz WAV under evidence/fixtures
+#   gguf | detector               print the supplied file a journey should use
+#   hub-snapshot <label>          size+mtime of every file in this run's hub
+#   note <text>                   append a line to evidence/NOTES.md
+#   stop                          quit our instance; keep its logs as evidence
+#   cleanup                       stop, then delete everything but evidence/
+#   where                         print the run and evidence folders
+set -euo pipefail
+
+die() { echo "hexv: $*" >&2; exit 2; }
+[ "$(uname -s)" = Darwin ] || die "macOS only"
+[ $# -ge 3 ] || die "usage: hexv <target-repo> <run-id> <command> [args…]"
+
+SELF_DIR=$(cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")" && pwd)
+REPO=$(cd "$1" && git rev-parse --show-toplevel) || die "not a git checkout: $1"
+RUN_ID=$2
+CMD=$3
+shift 3
+# No leading dot, so `.` and `..` can never name a run outside ROOT.
+[[ "$RUN_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "run-id must start with a letter or digit and hold only letters, digits, . _ -"
+
+ROOT=${HEX_VERIFY_HOME:-$HOME/.local/state/hex-verify}
+RUN=$ROOT/$RUN_ID
+DATA=$RUN/data
+STATE=$RUN/state
+EVIDENCE=$RUN/evidence
+MARKER=$RUN/.hexv-run
+# Only `build` starts a run (and marks its folder); every other command needs
+# that marker, so nothing here ever writes to or deletes from a folder hexv
+# did not create.
+if [ "$CMD" = build ]; then
+  [ ! -e "$RUN" ] || [ -f "$MARKER" ] || die "$RUN exists and is not a hexv run"
+  mkdir -p "$STATE" "$EVIDENCE"
+  [ -f "$MARKER" ] || echo "hexv run $RUN_ID" > "$MARKER"
+elif [ "$CMD" != where ]; then
+  [ -f "$MARKER" ] || die "no hexv run named $RUN_ID; start it with: hexv <repo> $RUN_ID build"
+fi
+
+HF_DEFAULT=${HF_HUB_CACHE:-${HF_HOME:+$HF_HOME/hub}}
+HF_DEFAULT=${HF_DEFAULT:-$HOME/.cache/huggingface/hub}
+# The person's own Hex builds. Never launched, quit, or signalled by hexv.
+OWN_HEX_PATTERN='/(Hex|Hex-Local|Hex Test)\.app/Contents/MacOS/hex'
+
+state() { cat "$STATE/$1" 2>/dev/null || true; }
+bin() {
+  local b
+  b=$(state bin)
+  [ -n "$b" ] && [ -x "$b" ] || die "no build recorded; run: hexv <repo> $RUN_ID build"
+  echo "$b"
+}
+# The run's own binary copy makes its processes identifiable: a reused pid or
+# another run's instance never matches this path.
+ours() { [ -n "${1:-}" ] && [ "$(ps -o comm= -p "$1" 2>/dev/null)" = "$(state bin)" ]; }
+alive() { ours "$(state pid)"; }
+own_hex_pids() { pgrep -f "$OWN_HEX_PATTERN" | sort | tr '\n' ' ' || true; }
+
+seq_no() {
+  local n
+  n=$(( $(state seq || echo 0) + 1 ))
+  echo "$n" > "$STATE/seq"
+  printf '%03d' "$n"
+}
+slug() { tr -cs 'A-Za-z0-9._-' '-' <<<"$*" | cut -c1-60 | sed 's/-$//'; }
+
+# The environment every run_hex call gets: this run's data and hub only.
+# Inherited HEX_* (HEX_AUDIO_FIXTURE included: on macOS it marks the
+# microphone ready, which would let a listener arm its shortcut taps) is
+# dropped.
+hex_env() {
+  local hub name
+  hub=$(state hub)
+  HEX_ENV=()
+  while IFS= read -r name; do HEX_ENV+=(-u "$name"); done < <(
+    compgen -e | grep -E '^(HEX_|WGPU_|RUNE_|HF_HOME$|HF_HUB_CACHE$|RUST_LOG$)' || true)
+  HEX_ENV+=(HEX_APPLICATION_SUPPORT_DIR="$DATA" HEX_DISABLE_UPDATES=1 HF_HUB_CACHE="${hub:-$RUN/hub}")
+}
+run_hex() { hex_env; env "${HEX_ENV[@]}" "$(bin)" "$@"; }
+# For `( exec_hex … ) &`: exec keeps $! the Hex process, not a wrapper shell.
+exec_hex() { hex_env; exec env "${HEX_ENV[@]}" "$(bin)" "$@"; }
+
+# Only what the journeys need. Anything else (listen, meeting record,
+# dictation, start, onboarding, commands, …) can open the microphone or the
+# screen, touch the focused app or ~/.config/hex, or launch an installed Hex.
+allow_cli() {
+  case "${1:-}" in
+    status | model | models | transcribe | window | labs | settings | quit | logs | history | \
+      vocabulary | --version | --help | help) ;;
+    *) die "'hex ${1:-}' is not allowed in a verification run. See SKILL.md › Identity and isolation." ;;
+  esac
+}
+
+# Stops the instance and fails if it ever starts listening.
+listener_guard() {
+  local running
+  running=$(run_hex status --json 2>/dev/null | jq -r '.listener.running' 2>/dev/null || true)
+  if [ "$running" = true ]; then
+    echo "hexv: LISTENER: the instance started listening; stopping it" >&2
+    "$0" "$REPO" "$RUN_ID" stop >&2 || true
+    exit 92
+  fi
+}
+
+ax_bin() {
+  local out=$RUN/bin/ax
+  if [ ! -x "$out" ] || [ "$SELF_DIR/ax.swift" -nt "$out" ]; then
+    mkdir -p "$RUN/bin"
+    swiftc -O -o "$out" "$SELF_DIR/ax.swift" 2>&1 | grep -v '^$' >&2 || true
+    [ -x "$out" ] || die "could not compile ax.swift"
+  fi
+  echo "$out"
+}
+
+# One sample of this run's processes (the app, the CLI, and anything else
+# running the run's binary copy). Appends sockets connected to a non-loopback
+# peer to $1; returns 1 when lsof could not see the app's own local API
+# listener, so the sample proves nothing.
+net_sample() {
+  local log=$1 app pids raw
+  app=$(state pid)
+  # shellcheck disable=SC2046  # one pid per word
+  pids=$(printf '%s,' "$app" "${@:2}" $(pgrep -f "^$(state bin)( |$)" || true))
+  raw=$(lsof -nP -a -p "${pids%,}" -i 2>/dev/null || true)
+  awk 'NR>1 && /->/' <<<"$raw" | grep -vE -- '->(127\.0\.0\.1|\[::1\]):' >> "$log" || true
+  awk -v app="$app" '$2 == app && /\(LISTEN\)/' <<<"$raw" | grep -q .
+}
+
+model_preparing() {  # the app is preparing (checking or loading) a model
+  [ "$(run_hex status --json 2>/dev/null | jq -r '.model.preparing // "none"')" != none ]
+}
+
+case "$CMD" in
+build)
+  # HEX_TEST_BUILD=1: the binary calls itself "Hex Test", falls back to
+  # bundle ID anomaly.hex.test, reads ~/.config/hex-test, and never updates,
+  # so a run shares no name or identity with Hex or Hex Local. It travels as
+  # --config, as scripts/build-app.sh passes it, so wrappers can't drop it.
+  exe=$(cd "$REPO" && cargo build --locked --bin hex --config "env.HEX_TEST_BUILD='1'" \
+    --message-format=json-render-diagnostics \
+    | jq -r 'select(.reason == "compiler-artifact" and .target.name == "hex" and .executable != null) | .executable' \
+    | tail -1)
+  [ -n "$exe" ] && [ -x "$exe" ] || die "cargo reported no hex executable"
+  # A run-owned copy (an APFS clone): a later build can't swap the binary
+  # under this run, and its path tells this run's processes apart.
+  mkdir -p "$RUN/bin"
+  b=$RUN/bin/hex
+  rm -f "$b"
+  cp -c "$exe" "$b" 2>/dev/null || cp "$exe" "$b"
+  echo "$b" > "$STATE/bin"
+  git -C "$REPO" rev-parse HEAD > "$STATE/head"
+  git -C "$REPO" status --porcelain --untracked-files=no | wc -l | tr -d ' ' > "$STATE/dirty"
+  {
+    echo "built: $(date -u +%FT%TZ)"
+    echo "head: $(state head) (tracked files changed: $(state dirty))"
+    echo "binary: run copy of cargo's $(basename "$(dirname "$exe")")/hex"
+    echo "version: $("$b" --version)"
+    echo "identity: $(codesign -dv "$b" 2>&1 | grep -E '^(Identifier|Signature)=' | tr '\n' ' ')"
+  } | tee "$EVIDENCE/build.txt"
+  ;;
+
+launch)
+  hub_mode=empty first_run=0 hidden=--hidden
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --show) hidden=; shift ;;
+      --hub) hub_mode=${2:?--hub needs empty, real, or a folder}; shift 2 ;;
+      --first-run) first_run=1; shift ;;
+      *) die "launch: unknown option $1" ;;
+    esac
+  done
+  alive && die "this run already has a live instance (pid $(state pid)); stop or cleanup first"
+  b=$(bin)
+  [ -e "$DATA" ] && die "$DATA exists: launch starts from an empty data folder. Use a new run-id or cleanup."
+  case "$hub_mode" in
+    empty) hub=$RUN/hub; mkdir -p "$hub" ;;
+    real) hub=$HF_DEFAULT ;;
+    *) hub=$(cd "$hub_mode" && pwd) ;;
+  esac
+  echo "$hub" > "$STATE/hub"
+  mkdir -p "$DATA"
+  chmod 700 "$DATA"
+  # A settings.json with no marker counts as a finished tour, so the first
+  # run needs onboarding-pending (desktop::onboarding::completion_recorded_at).
+  if [ "$first_run" = 1 ]; then
+    : > "$DATA/onboarding-pending"
+  else
+    : > "$DATA/onboarding-complete"
+  fi
+  # enable_on_launch=false keeps the listener (microphone, shortcut taps,
+  # paste) off; this fork's macOS runtime honors it. listener_guard checks.
+  cat > "$DATA/settings.json" <<'JSON'
+{
+  "enable_on_launch": false,
+  "history_retention": "forever",
+  "migrations": ["scrawl-capture-settings", "scrawl-routing-settings", "anomaly-hex-identity"]
+}
+JSON
+  own_hex_pids > "$STATE/own-hex-pids"
+  # shellcheck disable=SC2086
+  ( exec_hex app $hidden ) > "$RUN/app.log" 2>&1 &
+  echo $! > "$STATE/pid"
+  pid=$(state pid)
+  for _ in $(seq 1 90); do
+    kill -0 "$pid" 2>/dev/null || { tail -20 "$RUN/app.log" >&2; die "Hex exited during launch"; }
+    if out=$(run_hex status --json 2>/dev/null) && [ "$(jq -r .pid <<<"$out")" = "$pid" ]; then
+      {
+        echo "launched: $(date -u +%FT%TZ) pid=$pid hub=$hub_mode first_run=$first_run"
+        jq -c '{app_version, listener, model, window, permissions}' <<<"$out"
+      } | tee "$EVIDENCE/launch.txt"
+      listener_guard
+      exit 0
+    fi
+    sleep 1
+  done
+  die "Hex did not answer status within 90 s (see $RUN/app.log)"
+  ;;
+
+doctor)
+  fail=0
+  check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
+  pid=$(state pid)
+  b=$(state bin)
+  check "instance pid ${pid:-none} is alive" 'alive'
+  check "pid runs this run's copy of the checkout's binary" 'ours "$pid"'
+  check "the instance calls itself Hex Test (menu reads \"Quit Hex Test\")" \
+    'alive && "$(ax_bin)" appmenu "$pid" 2>/dev/null | grep -qx "Quit Hex Test"'
+  check "binary is not an installed app identity (anomaly.hex*)" \
+    '! codesign -dv "$b" 2>&1 | grep -q "^Identifier=anomaly\.hex" && [[ "$b" != *.app/* ]]'
+  # shellcheck disable=SC2034  # read by the eval in check()
+  st=$(run_hex status --json 2>/dev/null || true)
+  check "status answers from our pid" '[ "$(jq -r .pid <<<"$st" 2>/dev/null)" = "$pid" ]'
+  check "local-api.json lives in this run's data folder" '[ -f "$DATA/local-api.json" ]'
+  check "listener is off" '[ "$(jq -r .listener.running <<<"$st" 2>/dev/null)" = false ]'
+  check "build HEAD $(state head | cut -c1-8) is the checkout's HEAD" \
+    '[ "$(state head)" = "$(git -C "$REPO" rev-parse HEAD)" ]'
+  check "the person's own Hex processes are unchanged" '[ "$(own_hex_pids)" = "$(state own-hex-pids)" ]'
+  [ "$(state dirty)" = 0 ] || echo "WARN  built with $(state dirty) uncommitted tracked change(s)"
+  exit $fail
+  ;;
+
+cli)
+  net=0
+  if [ "${1:-}" = --net ]; then net=1; shift; fi
+  allow_cli "${1:-}"
+  n=$(seq_no)
+  file=$EVIDENCE/$n-cli-$(slug "$@").txt
+  out=$(mktemp) err=$(mktemp) netlog=$(mktemp)
+  inconclusive=
+  if [ "$net" = 1 ]; then
+    command -v lsof >/dev/null || die "--net needs lsof"
+    alive || die "--net needs this run's live instance"
+  fi
+  ( exec_hex "$@" ) > "$out" 2> "$err" &
+  cpid=$!
+  if [ "$net" = 1 ]; then
+    # The CLI often returns before the app acts (model install, use), so keep
+    # sampling until no model has been preparing for 3 s in a row.
+    while kill -0 "$cpid" 2>/dev/null; do
+      net_sample "$netlog" "$cpid" || inconclusive="lsof could not see the app's sockets"
+      sleep 0.1
+    done
+    settled_at=
+    for _ in $(seq 1 1200); do
+      net_sample "$netlog" || inconclusive="lsof could not see the app's sockets"
+      if model_preparing; then
+        settled_at=
+      elif [ -z "$settled_at" ]; then
+        settled_at=$SECONDS
+      fi
+      if [ -n "$settled_at" ] && [ $((SECONDS - settled_at)) -ge 3 ]; then break; fi
+      sleep 0.1
+    done
+    if [ -z "$settled_at" ] || [ $((SECONDS - settled_at)) -lt 3 ]; then
+      inconclusive="the model was still preparing after 120 s"
+    fi
+  fi
+  set +e; wait "$cpid"; code=$?; set -e
+  {
+    printf '$ hex'; printf ' %q' "$@"; echo
+    echo "exit: $code"
+    echo "--- stdout"; cat "$out"
+    echo "--- stderr"; cat "$err"
+    if [ "$net" = 1 ]; then
+      echo "--- non-loopback sockets seen during the command"
+      sort -u "$netlog"
+      [ -z "$inconclusive" ] || echo "--- INCONCLUSIVE: $inconclusive"
+    fi
+  } > "$file"
+  cat "$out"; cat "$err" >&2
+  [ "${1:-}" = quit ] || listener_guard
+  if [ "$net" = 1 ] && [ -n "$inconclusive" ]; then
+    echo "hexv: NETWORK INCONCLUSIVE: $inconclusive (see $file)" >&2
+    rm -f "$out" "$err" "$netlog"
+    exit 91
+  fi
+  if [ "$net" = 1 ] && [ -s "$netlog" ]; then
+    echo "hexv: NETWORK: our processes opened non-loopback sockets (see $file)" >&2
+    rm -f "$out" "$err" "$netlog"
+    exit 90
+  fi
+  rm -f "$out" "$err" "$netlog"
+  exit "$code"
+  ;;
+
+ax)
+  sub=${1:?ax needs a subcommand}
+  shift
+  alive || die "no live instance of this run (its pid is gone or runs another binary)"
+  n=$(seq_no)
+  file=$EVIDENCE/$n-ax-$sub-$(slug "$@").txt
+  set +e
+  "$(ax_bin)" "$sub" "$(state pid)" "$@" > "$file.out" 2>&1
+  code=$?
+  set -e
+  { echo "\$ ax $sub $*"; echo "exit: $code"; cat "$file.out"; } > "$file"
+  rm -f "$file.out"
+  tail -n +3 "$file"
+  exit "$code"
+  ;;
+
+speech-fixture)
+  text=${1:-The quick brown fox jumps over the lazy dog.}
+  mkdir -p "$EVIDENCE/fixtures"
+  say -o "$EVIDENCE/fixtures/speech.aiff" "$text"
+  afconvert -f WAVE -d LEI16@16000 -c 1 "$EVIDENCE/fixtures/speech.aiff" "$EVIDENCE/fixtures/speech.wav"
+  rm -f "$EVIDENCE/fixtures/speech.aiff"
+  echo "$text" > "$EVIDENCE/fixtures/speech.txt"
+  echo "$EVIDENCE/fixtures/speech.wav"
+  ;;
+
+gguf)
+  # A supplied GGUF speech model: HEX_VERIFY_GGUF, else a Parakeet file in the HF cache.
+  if [ -n "${HEX_VERIFY_GGUF:-}" ]; then
+    [ -f "$HEX_VERIFY_GGUF" ] || die "HEX_VERIFY_GGUF is not a file"
+    realpath "$HEX_VERIFY_GGUF"; exit 0
+  fi
+  f=$(find -L "$HF_DEFAULT" -path '*/snapshots/*' -iname 'parakeet*.gguf' -type f 2>/dev/null | head -1)
+  [ -n "$f" ] || die "no supplied GGUF: set HEX_VERIFY_GGUF to a transcribe.cpp GGUF (hexv never downloads one)"
+  echo "$f"
+  ;;
+
+detector)
+  # The Silero VAD v6.2 file: HEX_VERIFY_DETECTOR, else the person's installed copy (read only).
+  f=${HEX_VERIFY_DETECTOR:-$HOME/Library/Application Support/hex/models/silero-vad-v6.2-F32.gguf}
+  [ -f "$f" ] || die "no speech detector file: set HEX_VERIFY_DETECTOR (hexv never downloads one)"
+  realpath "$f"
+  ;;
+
+hub-snapshot)
+  label=${1:?hub-snapshot needs a label}
+  hub=$(state hub)
+  [ -n "$hub" ] || die "no hub recorded; launch first"
+  (cd "$hub" && find -L . -type f -exec stat -L -f '%z %m %N' {} + 2>/dev/null | sort) > "$EVIDENCE/hub-$label.txt"
+  wc -l < "$EVIDENCE/hub-$label.txt" | tr -d ' ' | sed "s/\$/ files → hub-$label.txt/"
+  ;;
+
+note)
+  echo "- $(date -u +%T) $*" >> "$EVIDENCE/NOTES.md"
+  ;;
+
+stop)
+  pid=$(state pid)
+  if [ -d "$DATA/logs" ]; then
+    mkdir -p "$EVIDENCE/logs"
+    cp -p "$DATA"/logs/*.ndjson "$DATA"/logs/*.log "$EVIDENCE/logs/" 2>/dev/null || true
+  fi
+  [ -f "$RUN/app.log" ] && cp -p "$RUN/app.log" "$EVIDENCE/logs/app-stdout.log" 2>/dev/null || true
+  if ours "$pid"; then
+    run_hex quit --force --json > /dev/null 2>&1 || true
+    for _ in $(seq 1 20); do ours "$pid" || break; sleep 0.5; done
+    # Re-check before each signal: the pid may have exited and been reused.
+    if ours "$pid"; then kill -TERM "$pid"; sleep 3; fi
+    if ours "$pid"; then kill -KILL "$pid"; fi
+    echo "stopped pid $pid"
+  elif [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    echo "pid $pid no longer runs this run's binary; not signalling it"
+  else
+    echo "no live instance"
+  fi
+  rm -f "$STATE/pid"
+  ;;
+
+cleanup)
+  [ "$(cd "$RUN/.." && pwd -P)" = "$(cd "$ROOT" && pwd -P)" ] \
+    || die "$RUN is not directly under $ROOT; refusing to delete anything"
+  "$0" "$REPO" "$RUN_ID" stop
+  rm -rf "${DATA:?}" "${RUN:?}/hub" "${RUN:?}/bin" "${RUN:?}/app.log"
+  rm -f "$STATE/hub" "$STATE/own-hex-pids"   # seq stays: evidence numbering never restarts
+  echo "kept evidence: $EVIDENCE"
+  ;;
+
+where)
+  echo "run: $RUN"
+  echo "evidence: $EVIDENCE"
+  ;;
+
+*) die "unknown command: $CMD" ;;
+esac
