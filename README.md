@@ -5,11 +5,16 @@
 Hex is local voice dictation for Mac, Windows and Linux. Hold a key, speak, and
 it pastes.
 
+**This fork enforces offline-only speech model setup.** On first run, choose a
+compatible model file or select one Hex finds on your computer. The app, CLI,
+and local API check local files whenever you select a model. If a file is
+missing or fails verification, Hex asks for another. Its downloader rejects
+model files before making a network request.
+
 ## How it works
 
 - hold the shortcut, speak, then let go
 - Hex transcribes on your device and pastes into whatever app you're in
-- the first run downloads a speech model; after that nothing leaves your machine
 - experimental features live in Labs, at the bottom of the sidebar
 
 ## What it does
@@ -39,19 +44,22 @@ Output and History:
 
 ## Speech models
 
-Hex downloads one model the first time it runs and transcribes with it on your
-machine from then on. On an English system that's Parakeet Unified English: it
-writes while you talk, so the text is ready when you let go. Other languages
-start with the model recommended for them. That model also serves meetings and
-`hex transcribe`.
+The model you select also serves meetings and `hex transcribe`. Parakeet Unified
+English writes while you talk, so the text is ready when you let go. On macOS,
+Apple Speech requires language assets already installed on the device.
+
+The Silero speech detector and the optional “Clean up what I say” feature also
+use files you supply. Import the detector with
+`hex model import --speech-detector <file>` and the macOS cleanup model with
+`hex model import --cleanup <archive>`.
 
 Settings' picker offers more, among others:
 
 - Parakeet v3: 25 European languages, and it hears which one you speak
-- Cohere Transcribe: the fewest wrong words, in 14 languages; a big download
+- Cohere Transcribe: the fewest wrong words, in 14 languages; a large model
 - Whisper large-v3-turbo: almost any language, and it reads your vocabulary
 - Qwen3-ASR 0.6B: Chinese and 29 more, and it reads your vocabulary
-- SenseVoice Small: Chinese, Japanese, Korean and English; a small download
+- SenseVoice Small: Chinese, Japanese, Korean and English; a small model
 - Nemotron 3.5 ASR: writes while you talk, in 27 languages
 - Granite Speech 5.0: IBM's model, seven languages, with punctuation
 - one-language models: ivrit.ai Whisper for Hebrew, GigaAM v3 for Russian,
@@ -62,7 +70,13 @@ Settings' picker offers more, among others:
 Add a GGUF model of your own with "Add model file…" in the picker; see
 [your own speech models](docs/features/own-models.md).
 
-## Downloads
+## Installation
+
+On macOS, run `just install` from this checkout to build and install the fork
+as `/Applications/Hex-Local.app`. Its CLI is inside the bundle at
+`/Applications/Hex-Local.app/Contents/MacOS/hex`.
+
+### Upstream Hex downloads
 
 Stable is the current release. Dev is the newest build of `dev` and updates
 itself from the dev channel. The [changelog](https://anoma.ly/hex/changelog)
